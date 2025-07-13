@@ -65,7 +65,14 @@ def hand_tracking_loop():
         results = mp_hands.process(rgb)
         if results.multi_hand_landmarks:
             lm = results.multi_hand_landmarks[0].landmark[9]  # palm center
-            socketio.emit('hand', {'x': lm.x, 'y': lm.y})
+            height, width, _ = frame.shape
+            landmarks = results.multi_hand_landmarks[0].landmark
+            xs = [int(lm.x * width) for lm in landmarks]
+            ys = [int(lm.y * height) for lm in landmarks]
+            x_min, x_max = min(xs), max(xs)
+            y_min, y_max = min(ys), max(ys)
+            y_height = y_max - y_min
+            socketio.emit('hand', {'x': lm.x, 'y': lm.y, 'size': y_height})
         socketio.sleep(0.03)  # ~30 FPS
 
 @app.route('/')
