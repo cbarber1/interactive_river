@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body, html { margin:0; padding:0; height:100%; }
+    #container {
+      display: flex;
+      height: 100vh;
+    }
+    #camera-pane, #sketch-pane {
+      flex: 1;               /* each takes half the width */
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #camera-pane img {
+      max-width: 100%;
+      max-height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <div id="camera-pane">
+      <!-- MJPEG stream as an <img> -->
+      <img id="video-stream" src="/video_feed" alt="Camera stream">
+    </div>
+    <div id="sketch-pane">
+      <!-- p5 will inject its canvas here -->
+      <div id="sketch-holder"></div>
+    </div>
+  </div>
+
+  <!-- Load Socket.IO and p5.js -->
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
+  <script src="/static/palettes.js"></script> 
+  <script src="/static/sketch.js"></script> 
+
+</body>
+</html>
