@@ -72,7 +72,7 @@ def hand_tracking_loop():
             x_min, x_max = min(xs), max(xs)
             y_min, y_max = min(ys), max(ys)
             y_height = y_max - y_min
-            socketio.emit('hand', {'x': lm.x, 'y': lm.y, 'size': y_height})
+            socketio.emit('hand', {'x': lm.x, 'y': lm.y, 'size': y_height, 'max': height})
         socketio.sleep(0.03)  # ~30 FPS
 
 @app.route('/')

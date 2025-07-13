@@ -1,6 +1,6 @@
 // somewhere at top of your client JS
 let socket = io();
-let hand = {x:0, y:0, size:0};
+let hand = {x:0, y:0, size:0, height_max:1000};
 
 // create a little overlay to show coords
 const coordsEl = document.createElement('div');
@@ -14,33 +14,97 @@ coordsEl.style.borderRadius = '4px';
 document.body.appendChild(coordsEl);
 
 socket.on('hand', data => {
-  // 1) Print to the browser console:
-  console.log('Hand coords:', data.x, data.y);
-  console.log('Size: ', data.size);
 
   // 2) Update your on-screen overlay:
-  coordsEl.innerText = `x: ${data.x.toFixed(3)}, y: ${data.y.toFixed(3)}`;
+//   coordsEl.innerText = `x: ${data.x.toFixed(3)}, y: ${data.y.toFixed(3)}`;
 
   // 3) Save for your p5 sketch
   hand.x = data.x;
   hand.y = data.y;
   hand.size = data.size;
+  hand.height_max = data.max;
 });
 
 let lines = [];
 let colorScheme;
 function setup() {
-    let canvas = createCanvas(640, 480);
+    let canvas = createCanvas(640, 1080);
     canvas.parent('sketch-holder');
     colorScheme = kovach2.palette;
     background(0);
-    fill(random(colorScheme));
+    noFill();
+
+    for (let i = 0; i < 100; i++) {
+        lines.push(new Wave(random(width), 0));
+    }
+
+    for (let i = 0; i < 100; i++) {
+        lines.push(new Wave(random(width), -500));
+    }
+    for (let i = 0; i < 100; i++) {
+        lines.push(new Wave(random(width), -1000));
+    }
 }
 
 function draw() {
-    if (hand.x > 0) {
-        let mapped_size = map(hand.size, 0, height, 0, 1);
-        console.log("MAPPed", mapped_size); 
-        ellipse(hand.x * width, hand.y * height, mapped_size * 20);
+    background(0);
+    for (let l of lines ) {
+        l.update();
+        l.display();
+        l.edges();
     }
+}
+
+class Wave {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+
+        this.hist_size = random(100, 500);
+        this.history = [];
+        this.speedY = 2;
+        this.size = 20;
+        this.col = random(colorScheme);
+    }
+
+    update() {
+        this.history.push([this.x, this.y]);
+        this.y += this.speedY;
+        this.x += -map(hand.x, 0, 1, -10, 10);
+
+        if (this.history.length > this.hist_size) {
+            this.history.shift();
+        }
+
+        this.size = map(hand.size, 0, hand.height_max, 0, 1) * 40;
+
+    }
+
+    display() {
+        stroke(0);
+        
+        strokeWeight(this.size + 4);
+        beginShape();
+        for (let h of this.history) {
+            vertex(h[0], h[1]);
+        }
+        endShape();
+
+        stroke(this.col);
+        strokeWeight(this.size);
+        beginShape();
+        for (let h of this.history) {
+            vertex(h[0], h[1]);
+        }
+        endShape();
+    }
+
+    edges() {
+
+        if (this.y > height + 1000) {
+            this.y = -50;
+            this.history = [];
+        }
+    }
+
 }
