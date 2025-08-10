@@ -1,4 +1,14 @@
 // somewhere at top of your client JS
+let webcamAspect = 1280 / 720;
+let webcamWidth;
+let webcamHeight;
+let webcamImg;
+let recorder;
+let recordedChunks = [];
+let webcamMargin = 40; // pixels from bottom
+let webcamBorder = 8;  // optional border thickness
+
+
 let socket = io();
 let hand = {x:0, y:0, size:0, height_max:1000};
 
@@ -28,21 +38,24 @@ socket.on('hand', data => {
 let lines = [];
 let colorScheme;
 function setup() {
-    let canvas = createCanvas(640, 1080);
+    let canvas = createCanvas(1080, 1920);
     canvas.parent('sketch-holder');
     colorScheme = kovach2.palette;
     background(0);
     noFill();
 
-    for (let i = 0; i < 100; i++) {
-        lines.push(new Wave(random(width), 0));
-    }
+    borderColor = random(colorScheme);
 
-    for (let i = 0; i < 100; i++) {
-        lines.push(new Wave(random(width), -500));
-    }
-    for (let i = 0; i < 100; i++) {
-        lines.push(new Wave(random(width), -1000));
+    webcamWidth = width * .8; 
+    webcamHeight = webcamWidth / webcamAspect;
+
+    webcamImg = createImg('/video_feed', 'webcam');
+    webcamImg.hide();
+
+    for (let y = 0; y < 7; y++) {
+        for (let i = 0; i < 100; i++) {
+            lines.push(new Wave(random(width), y * - 500));
+        }
     }
 }
 
@@ -53,7 +66,11 @@ function draw() {
         l.display();
         l.edges();
     }
-}
+    push();
+    scale(-1, 1); // flip horizontally
+
+    pop();
+}   
 
 class Wave {
     constructor(x, y) {
@@ -107,4 +124,39 @@ class Wave {
         }
     }
 
+}
+
+function startRecording() {
+    const canvasStream = document.querySelector('canvas').captureStream(30);
+    recorder = new MediaRecorder(canvasStream);
+    recordedChunks = [];
+
+    recorder.ondataavailable = e => {
+        if (e.data.size > 0) recordedChunks.push(e.data);
+    };
+
+    recorder.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'recording.webm';
+        a.click();
+    };
+
+    recorder.start();
+    console.log("Recording started");
+}
+
+function stopRecording() {
+    if (recorder && recorder.state === 'recording') {
+        recorder.stop();
+        console.log("Recording stopped");
+    }
+}
+
+function keyPressed() {
+    if (key === 'r') startRecording();
+    if (key === 's') stopRecording();
 }

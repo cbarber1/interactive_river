@@ -1,41 +1,237 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Camera + p5 Sketch</title>
   <style>
-    body, html { margin:0; padding:0; height:100%; }
+    * { box-sizing: border-box; }
+    html, body { margin:0; padding:0; height:100%; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+
+    /* top bar for controls (kept outside the split grid) */
+    header {
+      display:flex; align-items:center; gap:.75rem;
+      padding:.5rem 1rem; background:#111; color:#fff;
+      position:sticky; top:0; z-index:5;
+    }
+    header label, header select { cursor:pointer; }
+
+    /* split grid with draggable gutter */
     #container {
-      display: flex;
-      height: 100vh;
+      display: grid;
+      grid-template-columns: minmax(200px, 1fr) 8px minmax(200px, 1fr);
+      height: calc(100vh - 48px); /* subtract header height */
+      overflow: hidden;
     }
     #camera-pane, #sketch-pane {
-      flex: 1;               /* each takes half the width */
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      position: relative;
+      display: flex; align-items: center; justify-content: center;
+      padding: 1rem; background: #f4f4f4;
     }
-    #camera-pane img {
-      max-width: 100%;
-      max-height: 100%;
+
+    /* hidden MJPEG <img> we sample from */
+    #mjpeg { display:none; }
+
+    /* visible canvas */
+    #view {
+      width: 100%; height: 100%;
+      border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+      background: #000;
+    }
+
+    /* p5 canvas */
+    #sketch-holder canvas {
+      width: 100% !important; height: 100% !important;
+      border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+    }
+
+    /* draggable gutter */
+    #gutter { background: #ccc; cursor: col-resize; }
+
+    @media (max-width: 600px) {
+      #container {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr 8px 1fr;
+      }
+      #gutter { cursor: row-resize; }
     }
   </style>
 </head>
 <body>
+  <header>
+    <strong>Dither:</strong>
+    <label><input id="toggle" type="checkbox" checked> On</label>
+    <select id="levels">
+      <option value="2">1-bit (2 levels)</option>
+      <option value="4" selected>4 levels</option>
+      <option value="8">8 levels</option>
+    </select>
+    <label>Cell size
+        <input id="cell" type="range" min="2" max="48" step="2" value="12">
+      </label>
+  </header>
+
   <div id="container">
     <div id="camera-pane">
-      <!-- MJPEG stream as an <img> -->
-      <img id="video-stream" src="/video_feed" alt="Camera stream">
+      <!-- Hidden MJPEG source -->
+      <img id="mjpeg" src="/video_feed" alt="Camera stream">
+      <!-- Visible canvas we draw onto -->
+      <canvas id="view" width="320" height="240"></canvas>
     </div>
+
+    <div id="gutter"></div>
+
     <div id="sketch-pane">
-      <!-- p5 will inject its canvas here -->
       <div id="sketch-holder"></div>
     </div>
   </div>
 
-  <!-- Load Socket.IO and p5.js -->
+  <!-- libs -->
   <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
-  <script src="/static/palettes.js"></script> 
-  <script src="/static/sketch.js"></script> 
+  <!-- keep p5 versions consistent; dom addon not needed for 1.9+ unless you use it explicitly -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+  <script src="/static/palettes.js"></script>
+  <script src="/static/sketch.js"></script>
 
+  <script>
+  // ----- Draggable splitter -----
+  (function(){
+    const container = document.getElementById('container');
+    const gutter    = document.getElementById('gutter');
+    let isDragging = false;
+
+    const start = e => { isDragging = true; e.preventDefault(); };
+    const stop  = () => { isDragging = false; };
+    const move  = e => {
+      if (!isDragging) return;
+      const rect = container.getBoundingClientRect();
+      if (window.innerWidth > 600) {
+        let x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+        x = Math.max(200, Math.min(x, rect.width - 200));
+        container.style.gridTemplateColumns = `${x}px 8px auto`;
+      } else {
+        let y = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+        y = Math.max(200, Math.min(y, rect.height - 200));
+        container.style.gridTemplateRows = `${y}px 8px auto`;
+      }
+    };
+
+    gutter.addEventListener('mousedown', start);
+    window.addEventListener('mouseup', stop);
+    window.addEventListener('mousemove', move);
+
+    // touch support
+    gutter.addEventListener('touchstart', start, {passive:false});
+    window.addEventListener('touchend', stop);
+    window.addEventListener('touchmove', move, {passive:false});
+  })();
+
+  // ----- Dithering pipeline (coarse + fast) -----
+const img = document.getElementById('mjpeg');
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const toggle = document.getElementById('toggle');
+const levelsSel = document.getElementById('levels');
+const cellInput = document.getElementById('cell');
+
+// offscreen (small) buffer
+const off = document.createElement('canvas');
+const offCtx = off.getContext('2d', { willReadFrequently: true });
+
+// keep canvas backing store in sync with CSS size
+function fitCanvasToElement() {
+  const r = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.floor(canvas.clientWidth * r));
+  const h = Math.max(1, Math.floor(canvas.clientHeight * r));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
+  }
+}
+window.addEventListener('resize', fitCanvasToElement);
+fitCanvasToElement();
+
+// 8x8 Bayer (gives stronger pattern with big cells)
+const BAYER8 = [
+  0,32, 8,40, 2,34,10,42,
+  48,16,56,24,50,18,58,26,
+  12,44, 4,36,14,46, 6,38,
+  60,28,52,20,62,30,54,22,
+  3,35,11,43, 1,33, 9,41,
+  51,19,59,27,49,17,57,25,
+  15,47, 7,39,13,45, 5,37,
+  63,31,55,23,61,29,53,21
+].map(v => (v + 0.5) / 64);
+
+function luma(r,g,b){ return 0.2126*r + 0.7152*g + 0.0722*b; }
+
+function ditherOrderedGrayscale(imgData, levels=4){
+  const { data, width, height } = imgData;
+  const inv = 1 / (levels - 1);
+  for (let y=0; y<height; y++){
+    for (let x=0; x<width; x++){
+      const i = (y*width + x)*4;
+      const L = luma(data[i], data[i+1], data[i+2]) / 255;
+      const t = BAYER8[(y & 7)*8 + (x & 7)];
+      const biased = Math.min(Math.max(L + (t - 0.5)/levels, 0), 1);
+      const q = Math.round(biased * (levels - 1)) * inv;
+      const v = (q * 255) | 0;
+      data[i] = data[i+1] = data[i+2] = v;
+    }
+  }
+  return imgData;
+}
+
+function render(){
+  fitCanvasToElement();
+  const W = canvas.width, H = canvas.height;
+  if (img.naturalWidth && img.naturalHeight) {
+    // compute cover rect
+    const aspectImg = img.naturalWidth / img.naturalHeight;
+    const aspectCan = W / H;
+    let dx=0, dy=0, dw=W, dh=H;
+    if (aspectImg > aspectCan) { dh = W / aspectImg; dy = (H - dh)/2; }
+    else { dw = H * aspectImg; dx = (W - dw)/2; }
+
+    // pick coarse cell size (device pixels)
+    const cell = parseInt(cellInput.value, 10);
+    const smallW = Math.max(1, Math.floor(dw / cell));
+    const smallH = Math.max(1, Math.floor(dh / cell));
+
+    // size offscreen to small grid
+    if (off.width !== smallW || off.height !== smallH) {
+      off.width = smallW; off.height = smallH;
+    }
+
+    // draw mirrored into OFFSCREEN at SMALL size
+    offCtx.save();
+    offCtx.clearRect(0,0,off.width,off.height);
+    offCtx.translate(off.width, 0);
+    offCtx.scale(-1, 1);
+    offCtx.drawImage(img, 0, 0, off.width, off.height);
+    offCtx.restore();
+
+    // optional dither on small buffer
+    if (toggle.checked) {
+      const imgData = offCtx.getImageData(0, 0, off.width, off.height);
+      const levels = parseInt(levelsSel.value, 10);
+      ditherOrderedGrayscale(imgData, levels);
+      offCtx.putImageData(imgData, 0, 0);
+    }
+
+    // upscale to main canvas with nearest-neighbor (big chunky pixels)
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0,0,W,H);
+    ctx.drawImage(off,
+      0, 0, off.width, off.height,
+      dx, dy, off.width * cell, off.height * cell
+    );
+    ctx.restore();
+  }
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+
+  </script>
 </body>
 </html>
